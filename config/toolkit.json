@@ -1,0 +1,19 @@
+{
+  "device": "Sony PSP Go N1000",
+  "firmware": "6.61",
+  "current_cfw": "PRO-C (exact subversion unverified)",
+  "storage": "internal",
+  "psp_internal_mount_label": "ef0:",
+  "windows_drive_letter": null,
+  "iso_relative_path": "ISO",
+  "screen": {
+    "width": 480,
+    "height": 272
+  },
+  "safety": {
+    "initial_mode": "read-only plus PC-side backup",
+    "allow_flash_write": false,
+    "allow_ipl_write": false,
+    "allow_device_delete": false
+  }
+}

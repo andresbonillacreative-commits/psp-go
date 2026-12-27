@@ -1,0 +1,13 @@
+reports/*
+!reports/.gitkeep
+*.PBP
+*.ELF
+*.PRX
+*.SFO
+*.o
+*.a
+*.elf
+*.pbp
+*.log
+__pycache__/
+.vscode/
