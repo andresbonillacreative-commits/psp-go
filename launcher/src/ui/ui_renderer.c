@@ -88,6 +88,7 @@ static void draw_texture_rect(const GuTexture *tex, int x, int y, int w, int h, 
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     sceGuTexScale(1.0f, 1.0f);
     sceGuTexOffset(0.0f, 0.0f);
+    sceGuTexFlush();
     sceGuTexImage(0, tex->tex_w, tex->tex_h, tex->tex_w, tex->pixels);
 
     /* Renderizado en franjas de 64 px con GU_TEXTURE_16BIT (coordenadas exactas en pixeles) */
