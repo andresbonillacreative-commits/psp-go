@@ -9,7 +9,8 @@ typedef enum {
     NAV_ACTION_NONE = 0,
     NAV_ACTION_REDRAW,
     NAV_ACTION_RESCAN,
-    NAV_ACTION_SAVE_CONFIG
+    NAV_ACTION_SAVE_CONFIG,
+    NAV_ACTION_LAUNCH
 } NavAction;
 
 typedef struct {

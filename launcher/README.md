@@ -1,35 +1,23 @@
-# PSP Go Modern Launcher (C / PSPDEV)
+# PSP Go Modern Launcher v2.0 (Modern XMB Edition)
 
-Launcher homebrew modular para **Sony PSP Go N1000** (`480x272`, `ef0:`, 64 MB RAM) con estética PlayStation moderna (negro profundo, azul eléctrico y detalles luminosos).
+Launcher homebrew modular para **Sony PSP Go N1000** (`480x272`, `ef0:`, 64 MB RAM) inspirado en el **XMB original de PlayStation**, modernizado con estética negro profundo + azul eléctrico luminoso.
+
+## Características principales (v2.0)
+
+* **Motor visual Modern XMB (`sceGu` + `intraFont`)**: ondas luminosas animadas a 60 FPS, iconos vectoriales horizontales para las 8 categorías, cascada vertical animada, reloj + barra de batería en HUD y tipografía oficial anti-aliased de Sony (`flash0:/font/ltn8.pgf`, solo lectura).
+* **Portadas y fondos reales**: extracción automática de **`PARAM.SFO`** (título oficial), **`ICON0.PNG`** (`144×80`) y **`PIC1.PNG`** (`480×272` atenuado de fondo) directamente desde `.iso`, `.cso` (descompresión `zlib`) y `EBOOT.PBP`, con caché LRU acotada para 64 MB de RAM.
+* **Lanzamiento directo con `X`**: inicia juegos PSP (`.iso`/`.cso` mediante `Inferno`), juegos PS1 (`POPS`), emuladores y aplicaciones (`EBOOT.PBP`) en `ef0:` (con fallback `ms0:`) bajo **ARK-5 / PRO** usando `SystemCtrlForUser`.
 
 ## Arquitectura modular (`src/`)
 
-* **`src/main.c`**: ciclo principal, callback de salida `HOME` (`sceKernelRegisterExitCallback`), `PSP_HEAP_SIZE_KB(-1024)` y coordinación entre módulos.
-* **`src/config/`**: configuración persistente local (`launcher.cfg` junto al `EBOOT.PBP`) y perfiles de reloj CPU (`ECO 222/111`, `EQUILIBRADO 266/133`, `BOOST 333/166`). No escribe en `flash0:`/`flash1:`.
-* **`src/fs/`**: escáner de solo lectura para `ef0:` (con fallback `ms0:`): `ISO/`, `PSP/GAME/`, `MUSIC/`, `VIDEO/`. Valida cabeceras `ISO9660` (`PSP GAME`) y `CISO` para señalizar imágenes incompatibles sin colgar el listado.
-* **`src/library/`**: contenedor acotado en memoria estática para las **8 categorías**:
-  1. Juegos PSP
-  2. PlayStation 1
-  3. Emuladores
-  4. Aplicaciones
-  5. Música
-  6. Vídeos
-  7. Internet
-  8. Configuración
-* **`src/nav/`**: navegación por flancos (`D-PAD`, `X`, `O`, `START` para acceso rápido, `HOME` para salida limpia).
-* **`src/ui/`**: renderizador acelerado por hardware `sceGu` (`GU_PSM_8888`, doble búfer VRAM, `480x272`, degradado negro/azul y pulso luminoso ligero).
+* **`src/main.c`**: ciclo principal, callback `HOME`, `PSP_HEAP_SIZE_KB(-1024)` y despacho de lanzamiento.
+* **`src/launch/`**: `sctrl_stubs.S` y `game_launcher.c` para lanzamiento de ISO/CSO, PS1 y homebrew en `ef0:`/`ms0:`.
+* **`src/media/`**: `cover_loader.c` (lector ISO9660/CSO/PBP + `PARAM.SFO` + decodificador `libpng` → textura GU).
+* **`src/ui/`**: `ui_renderer.c` (ondas XMB `sceGu`, iconos vectoriales, portadas, `PIC1.PNG` y `intraFont`).
+* **`src/fs/`**, **`src/library/`**, **`src/nav/`**, **`src/config/`**: escaneo de solo lectura, 8 categorías, navegación y configuración persistente local `launcher.cfg`.
 
 ## Compilación (WSL2 + Ubuntu + PSPDEV)
 
-Dentro de Ubuntu (WSL2), en la carpeta `launcher/`:
-
 ```bash
-make clean && make
+bash scripts/wsl/build-launcher.sh
 ```
-
-Resultado: `EBOOT.PBP`.
-
-## Pruebas recomendadas
-
-1. Prueba primero `EBOOT.PBP` en **PPSSPP** en Windows.
-2. Tras verificar la estabilidad en emulador, cópialo manualmente a `ef0:/PSP/GAME/PSPGoModernLauncher/EBOOT.PBP` (no modifica el XMB original ni el firmware).

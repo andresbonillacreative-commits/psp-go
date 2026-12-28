@@ -5,11 +5,12 @@
 
 #include "config/config.h"
 #include "fs/fs_scanner.h"
+#include "launch/game_launcher.h"
 #include "library/library.h"
 #include "nav/navigation.h"
 #include "ui/ui_renderer.h"
 
-PSP_MODULE_INFO("PSPGoModernLauncher", 0, 1, 0);
+PSP_MODULE_INFO("PSPGoModernLauncher", 0, 2, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-1024);
 
@@ -68,12 +69,25 @@ int main(int argc, char *argv[]) {
         if (action == NAV_ACTION_SAVE_CONFIG) {
             config_save(&cfg);
         } else if (action == NAV_ACTION_RESCAN) {
+            ui_invalidate_cache();
             fs_scan_all_categories(cfg.storage_root, &g_library);
             snprintf(nav.status_line, sizeof(nav.status_line),
                      "Biblioteca actualizada (%d PSP, %d PS1, %d EMU)",
                      library_count(&g_library, CAT_PSP_GAMES),
                      library_count(&g_library, CAT_PS1),
                      library_count(&g_library, CAT_EMULATORS));
+        } else if (action == NAV_ACTION_LAUNCH) {
+            int cat = nav.active_category;
+            int sel = nav.selected_item[cat];
+            if (sel >= 0 && sel < library_count(&g_library, (LauncherCategory)cat)) {
+                config_save(&cfg);
+                ui_shutdown();
+                int rc = game_launcher_exec(&g_library.items[cat][sel], (LauncherCategory)cat);
+                /* Solo regresa aqui si el lanzamiento fallo */
+                ui_init();
+                snprintf(nav.status_line, sizeof(nav.status_line),
+                         "Error al iniciar (0x%08X). Verifica que ARK-5 este activo.", (unsigned int)rc);
+            }
         }
 
         ui_render_frame(&nav, &cfg, &g_library, frame_tick++);

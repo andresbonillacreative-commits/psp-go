@@ -124,10 +124,15 @@ NavAction nav_poll_and_update(NavState *nav, LauncherConfig *cfg, const GameLibr
             if (!item->valid) {
                 snprintf(nav->status_line, sizeof(nav->status_line),
                          "[AVISO] %s no es imagen PSP valida (%s)", item->title, item->tag);
-            } else {
-                snprintf(nav->status_line, sizeof(nav->status_line),
-                         "Seleccionado [%s]: %s (%lu MB)", item->tag, item->title, (unsigned long)item->size_mb);
+                return NAV_ACTION_REDRAW;
             }
+            if (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS) {
+                snprintf(nav->status_line, sizeof(nav->status_line),
+                         "Iniciando %s...", item->title);
+                return NAV_ACTION_LAUNCH;
+            }
+            snprintf(nav->status_line, sizeof(nav->status_line),
+                     "Seleccionado [%s]: %s (%lu MB)", item->tag, item->title, (unsigned long)item->size_mb);
             return NAV_ACTION_REDRAW;
         }
     }

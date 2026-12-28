@@ -8,6 +8,7 @@
 
 int  ui_init(void);
 void ui_shutdown(void);
+void ui_invalidate_cache(void);
 void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
                      const GameLibrary *lib, uint32_t frame_tick);
 

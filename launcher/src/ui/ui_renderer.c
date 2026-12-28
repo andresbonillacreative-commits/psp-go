@@ -1,9 +1,12 @@
 #include "ui_renderer.h"
-#include <pspdebug.h>
+#include "../media/cover_loader.h"
+#include <intraFont.h>
 #include <pspdisplay.h>
 #include <pspge.h>
 #include <pspgu.h>
 #include <psppower.h>
+#include <psprtc.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,72 +15,275 @@
 #define BUF_WIDTH    512
 #define FRAME_SIZE   (BUF_WIDTH * SCR_HEIGHT * 4)
 
-/* Colores en formato ABGR (0xAABBGGRR) para PSP GU */
 #define ABGR(a, r, g, b) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
 
-#define COL_BG_TOP         ABGR(255, 3, 6, 14)
-#define COL_BG_MID         ABGR(255, 7, 15, 34)
-#define COL_BG_BOT         ABGR(255, 4, 10, 24)
-#define COL_HEADER_TOP     ABGR(255, 6, 12, 26)
-#define COL_HEADER_BOT     ABGR(255, 10, 20, 42)
-#define COL_SUBBAR_BG      ABGR(255, 10, 18, 36)
-#define COL_CARD_TOP       ABGR(255, 13, 22, 42)
-#define COL_CARD_BOT       ABGR(255, 9, 16, 32)
-#define COL_CARD_BORDER    ABGR(255, 28, 48, 84)
-#define COL_SEL_TOP        ABGR(255, 10, 56, 118)
-#define COL_SEL_BOT        ABGR(255, 6, 34, 78)
-#define COL_TAB_IDLE       ABGR(255, 11, 20, 38)
-#define COL_ELECTRIC       ABGR(255, 0, 174, 255)
-#define COL_ELECTRIC_DIM   ABGR(255, 0, 92, 165)
-#define COL_GLOW_SOFT      ABGR(255, 80, 215, 255)
-#define COL_MODAL_TOP      ABGR(255, 8, 18, 40)
-#define COL_MODAL_BOT      ABGR(255, 5, 11, 26)
-#define COL_WARN           ABGR(255, 255, 170, 55)
+#define COL_BG_TOP       ABGR(255, 3, 7, 16)
+#define COL_BG_MID       ABGR(255, 6, 18, 42)
+#define COL_BG_BOT       ABGR(255, 2, 6, 16)
+#define COL_ELECTRIC     ABGR(255, 0, 178, 255)
+#define COL_GLOW_BRIGHT  ABGR(255, 95, 225, 255)
+#define COL_WHITE        ABGR(255, 245, 250, 255)
+#define COL_SILVER       ABGR(200, 185, 200, 222)
+#define COL_MUTED        ABGR(165, 130, 155, 190)
+#define COL_SHADOW       ABGR(185, 0, 0, 0)
 
 typedef struct {
     uint32_t color;
     int16_t  x, y, z;
-} UiVertex;
+} ColorVertex;
 
-static unsigned int __attribute__((aligned(16))) g_gu_list[65536];
+typedef struct {
+    float    u, v;
+    uint32_t color;
+    int16_t  x, y, z;
+} TexVertex;
+
+/* Cache LRU ligera para portadas ICON0.PNG + fondo PIC1.PNG activo (RAM acotada) */
+#define ICON_CACHE_SLOTS 8
+
+typedef struct {
+    char      path[MAX_PATH_LEN];
+    GuTexture tex;
+    int       tried;
+    uint32_t  last_used;
+} IconSlot;
+
+static unsigned int __attribute__((aligned(16))) g_gu_list[131072];
 static void *g_fbp0 = (void *)0;
 static void *g_fbp1 = (void *)FRAME_SIZE;
-static void *g_draw_buf = (void *)0;
 
-static void draw_rect_grad(int x, int y, int w, int h, uint32_t col_top, uint32_t col_bot) {
-    UiVertex *v = (UiVertex *)sceGuGetMemory(4 * sizeof(UiVertex));
+static intraFont *g_font = NULL;
+static IconSlot   g_icon_cache[ICON_CACHE_SLOTS];
+static char       g_pic1_path[MAX_PATH_LEN];
+static GuTexture  g_pic1_tex;
+static int        g_pic1_tried = 0;
+static float      g_pic1_alpha = 0.0f;
+
+static float g_anim_cat = 0.0f;
+static float g_anim_sel = 0.0f;
+static int   g_last_cat = -1;
+static int   g_last_sel = -1;
+static uint32_t g_sel_stable_frames = 0;
+
+static void draw_rect_grad(int x, int y, int w, int h, uint32_t c_top, uint32_t c_bot) {
+    ColorVertex *v = (ColorVertex *)sceGuGetMemory(4 * sizeof(ColorVertex));
     if (!v) return;
-    v[0].color = col_top; v[0].x = (int16_t)x;       v[0].y = (int16_t)y;       v[0].z = 0;
-    v[1].color = col_top; v[1].x = (int16_t)(x + w); v[1].y = (int16_t)y;       v[1].z = 0;
-    v[2].color = col_bot; v[2].x = (int16_t)x;       v[2].y = (int16_t)(y + h); v[2].z = 0;
-    v[3].color = col_bot; v[3].x = (int16_t)(x + w); v[3].y = (int16_t)(y + h); v[3].z = 0;
+    v[0].color = c_top; v[0].x = (int16_t)x;       v[0].y = (int16_t)y;       v[0].z = 0;
+    v[1].color = c_top; v[1].x = (int16_t)(x + w); v[1].y = (int16_t)y;       v[1].z = 0;
+    v[2].color = c_bot; v[2].x = (int16_t)x;       v[2].y = (int16_t)(y + h); v[2].z = 0;
+    v[3].color = c_bot; v[3].x = (int16_t)(x + w); v[3].y = (int16_t)(y + h); v[3].z = 0;
     sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, NULL, v);
 }
 
-static void draw_rect(int x, int y, int w, int h, uint32_t col) {
-    draw_rect_grad(x, y, w, h, col, col);
+static void draw_rect(int x, int y, int w, int h, uint32_t c) {
+    draw_rect_grad(x, y, w, h, c, c);
 }
 
-static uint32_t pulse_electric_color(uint32_t tick, int enabled) {
-    if (!enabled) return COL_ELECTRIC;
-    int phase = (int)(tick & 63);
-    int tri = (phase < 32) ? phase : (63 - phase); /* 0..31 suave sin punto flotante */
-    int r = (tri * 55) / 31;
-    int g = 170 + (tri * 55) / 31;
-    int b = 255;
-    return ABGR(255, r, g, b);
+static void draw_texture_rect(const GuTexture *tex, int x, int y, int w, int h, uint32_t tint) {
+    if (!tex || !tex->pixels) return;
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexImage(0, tex->tex_w, tex->tex_h, tex->tex_w, tex->pixels);
+
+    /* Renderizado en franjas de 64 px para maximo rendimiento de cache de textura en PSP */
+    const int slice_w = 64;
+    for (int sx = 0; sx < w; sx += slice_w) {
+        int cur_w = (sx + slice_w <= w) ? slice_w : (w - sx);
+        float u0 = ((float)sx / (float)w) * (float)tex->width;
+        float u1 = ((float)(sx + cur_w) / (float)w) * (float)tex->width;
+
+        TexVertex *v = (TexVertex *)sceGuGetMemory(2 * sizeof(TexVertex));
+        if (!v) break;
+        v[0].u = u0; v[0].v = 0.0f;              v[0].color = tint; v[0].x = (int16_t)(x + sx);         v[0].y = (int16_t)y;       v[0].z = 0;
+        v[1].u = u1; v[1].v = (float)tex->height; v[1].color = tint; v[1].x = (int16_t)(x + sx + cur_w); v[1].y = (int16_t)(y + h); v[1].z = 0;
+        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, NULL, v);
+    }
+    sceGuDisable(GU_TEXTURE_2D);
 }
 
-static uint32_t tag_color(const char *tag, int valid) {
-    if (!valid) return COL_WARN;
-    if (strcmp(tag, "ISO") == 0) return ABGR(255, 65, 220, 255);
-    if (strcmp(tag, "CSO") == 0) return ABGR(255, 110, 185, 255);
-    if (strcmp(tag, "PS1") == 0) return ABGR(255, 165, 150, 255);
-    if (strcmp(tag, "EMU") == 0) return ABGR(255, 90, 235, 185);
-    return ABGR(255, 180, 200, 225);
+/* Ondas luminosas animadas estilo XMB oficial de PlayStation */
+static void draw_xmb_waves(uint32_t tick, int glow_enabled) {
+    const int segs = 40;
+    const float t = (float)tick * 0.025f;
+    const int bands = glow_enabled ? 2 : 1;
+
+    for (int b = 0; b < bands; b++) {
+        ColorVertex *v = (ColorVertex *)sceGuGetMemory((segs + 1) * 2 * sizeof(ColorVertex));
+        if (!v) return;
+
+        float base_y = (b == 0) ? 142.0f : 162.0f;
+        float amp = (b == 0) ? 18.0f : 12.0f;
+        float freq = (b == 0) ? 0.013f : 0.017f;
+        float speed = (b == 0) ? 1.0f : -0.75f;
+        float thick = (b == 0) ? 34.0f : 22.0f;
+
+        uint32_t col_top = (b == 0) ? ABGR(68, 0, 185, 255) : ABGR(46, 70, 215, 255);
+        uint32_t col_bot = (b == 0) ? ABGR(6, 0, 80, 180)   : ABGR(4, 0, 120, 220);
+
+        for (int i = 0; i <= segs; i++) {
+            int x = (i * SCR_WIDTH) / segs;
+            float y = base_y + sinf((float)x * freq + t * speed) * amp
+                             + cosf((float)x * 0.007f - t * 0.6f) * (amp * 0.45f);
+            v[i * 2].color     = col_top;
+            v[i * 2].x         = (int16_t)x;
+            v[i * 2].y         = (int16_t)y;
+            v[i * 2].z         = 0;
+            v[i * 2 + 1].color = col_bot;
+            v[i * 2 + 1].x     = (int16_t)x;
+            v[i * 2 + 1].y     = (int16_t)(y + thick);
+            v[i * 2 + 1].z     = 0;
+        }
+        sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
+                       (segs + 1) * 2, NULL, v);
+    }
+}
+
+/* Iconos vectoriales minimalistas estilo XMB PlayStation */
+static void draw_category_icon(int cat, int cx, int cy, int active, uint32_t accent) {
+    uint32_t c = active ? COL_WHITE : ABGR(150, 165, 188, 215);
+    uint32_t sub = active ? accent : ABGR(95, 70, 130, 195);
+
+    if (active) {
+        draw_rect(cx - 18, cy - 13, 36, 26, ABGR(55, 0, 150, 255));
+        draw_rect(cx - 18, cy + 12, 36, 2, accent);
+    }
+
+    switch (cat) {
+        case CAT_PSP_GAMES: /* Control / Gamepad PlayStation */
+            draw_rect(cx - 12, cy - 4, 24, 9, c);
+            draw_rect(cx - 13, cy + 2, 7, 6, c);
+            draw_rect(cx + 6, cy + 2, 7, 6, c);
+            draw_rect(cx - 9, cy - 1, 5, 2, sub);
+            draw_rect(cx + 6, cy - 2, 3, 3, sub);
+            break;
+        case CAT_PS1: /* Disco clasico PS1 */
+            draw_rect(cx - 10, cy - 10, 20, 20, c);
+            draw_rect(cx - 7, cy - 7, 14, 14, ABGR(255, 12, 24, 48));
+            draw_rect(cx - 3, cy - 3, 6, 6, sub);
+            break;
+        case CAT_EMULATORS: /* Cartucho / Chip retro */
+            draw_rect(cx - 10, cy - 9, 20, 18, c);
+            draw_rect(cx - 6, cy - 5, 12, 7, sub);
+            draw_rect(cx - 7, cy + 5, 14, 2, ABGR(255, 12, 24, 48));
+            break;
+        case CAT_APPS: /* Cuadricula de aplicaciones */
+            draw_rect(cx - 9, cy - 9, 7, 7, c);
+            draw_rect(cx + 2, cy - 9, 7, 7, sub);
+            draw_rect(cx - 9, cy + 2, 7, 7, sub);
+            draw_rect(cx + 2, cy + 2, 7, 7, c);
+            break;
+        case CAT_MUSIC: /* Nota musical */
+            draw_rect(cx - 6, cy - 8, 12, 3, sub);
+            draw_rect(cx - 6, cy - 6, 3, 13, c);
+            draw_rect(cx + 3, cy - 6, 3, 11, c);
+            draw_rect(cx - 10, cy + 4, 6, 5, c);
+            draw_rect(cx - 1, cy + 2, 6, 5, c);
+            break;
+        case CAT_VIDEO: /* Fotograma de video */
+            draw_rect(cx - 11, cy - 8, 22, 16, c);
+            draw_rect(cx - 7, cy - 5, 14, 10, ABGR(255, 10, 22, 46));
+            draw_rect(cx - 2, cy - 3, 5, 6, sub);
+            break;
+        case CAT_INTERNET: /* Globo / Red */
+            draw_rect(cx - 9, cy - 9, 18, 18, sub);
+            draw_rect(cx - 7, cy - 7, 14, 14, ABGR(255, 10, 22, 46));
+            draw_rect(cx - 9, cy - 1, 18, 2, c);
+            draw_rect(cx - 1, cy - 9, 2, 18, c);
+            break;
+        case CAT_SETTINGS: /* Engranaje / Ajustes */
+        default:
+            draw_rect(cx - 8, cy - 8, 16, 16, c);
+            draw_rect(cx - 11, cy - 2, 22, 4, c);
+            draw_rect(cx - 2, cy - 11, 4, 22, c);
+            draw_rect(cx - 4, cy - 4, 8, 8, sub);
+            break;
+    }
+}
+
+/* ---------- Gestion de cache de portadas ICON0.PNG y fondo PIC1.PNG ---------- */
+
+static const GuTexture *get_cached_icon(const char *path, uint32_t tick, int allow_load) {
+    if (!path || path[0] == '\0') return NULL;
+
+    for (int i = 0; i < ICON_CACHE_SLOTS; i++) {
+        if (g_icon_cache[i].tried && strcmp(g_icon_cache[i].path, path) == 0) {
+            g_icon_cache[i].last_used = tick;
+            return g_icon_cache[i].tex.pixels ? &g_icon_cache[i].tex : NULL;
+        }
+    }
+
+    if (!allow_load) return NULL;
+
+    int slot = 0;
+    uint32_t oldest = 0xFFFFFFFFU;
+    for (int i = 0; i < ICON_CACHE_SLOTS; i++) {
+        if (!g_icon_cache[i].tried) {
+            slot = i;
+            break;
+        }
+        if (g_icon_cache[i].last_used < oldest) {
+            oldest = g_icon_cache[i].last_used;
+            slot = i;
+        }
+    }
+
+    cover_free_texture(&g_icon_cache[slot].tex);
+    strncpy(g_icon_cache[slot].path, path, sizeof(g_icon_cache[slot].path) - 1);
+    g_icon_cache[slot].path[sizeof(g_icon_cache[slot].path) - 1] = '\0';
+    g_icon_cache[slot].tried = 1;
+    g_icon_cache[slot].last_used = tick;
+
+    if (cover_load_texture(path, 0, &g_icon_cache[slot].tex) == 0) {
+        return &g_icon_cache[slot].tex;
+    }
+    return NULL;
+}
+
+static void update_pic1_for_path(const char *path) {
+    if (!path || path[0] == '\0') {
+        if (g_pic1_path[0] != '\0') {
+            cover_free_texture(&g_pic1_tex);
+            g_pic1_path[0] = '\0';
+            g_pic1_tried = 0;
+            g_pic1_alpha = 0.0f;
+        }
+        return;
+    }
+    if (strcmp(g_pic1_path, path) != 0) {
+        cover_free_texture(&g_pic1_tex);
+        strncpy(g_pic1_path, path, sizeof(g_pic1_path) - 1);
+        g_pic1_path[sizeof(g_pic1_path) - 1] = '\0';
+        g_pic1_tried = 0;
+        g_pic1_alpha = 0.0f;
+    }
+    if (!g_pic1_tried && g_sel_stable_frames >= 12) {
+        g_pic1_tried = 1;
+        cover_load_texture(path, 1, &g_pic1_tex);
+    }
+    if (g_pic1_tex.pixels && g_pic1_alpha < 1.0f) {
+        g_pic1_alpha += 0.08f;
+        if (g_pic1_alpha > 1.0f) g_pic1_alpha = 1.0f;
+    }
+}
+
+void ui_invalidate_cache(void) {
+    for (int i = 0; i < ICON_CACHE_SLOTS; i++) {
+        cover_free_texture(&g_icon_cache[i].tex);
+        memset(&g_icon_cache[i], 0, sizeof(g_icon_cache[i]));
+    }
+    cover_free_texture(&g_pic1_tex);
+    g_pic1_path[0] = '\0';
+    g_pic1_tried = 0;
+    g_pic1_alpha = 0.0f;
 }
 
 int ui_init(void) {
+    memset(g_icon_cache, 0, sizeof(g_icon_cache));
+    memset(&g_pic1_tex, 0, sizeof(g_pic1_tex));
+    g_pic1_path[0] = '\0';
+
     sceGuInit();
     sceGuStart(GU_DIRECT, g_gu_list);
     sceGuDrawBuffer(GU_PSM_8888, g_fbp0, BUF_WIDTH);
@@ -87,6 +293,8 @@ int ui_init(void) {
     sceGuScissor(0, 0, SCR_WIDTH, SCR_HEIGHT);
     sceGuEnable(GU_SCISSOR_TEST);
     sceGuShadeModel(GU_SMOOTH);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_DEPTH_TEST);
     sceGuFinish();
@@ -95,183 +303,216 @@ int ui_init(void) {
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
 
-    pspDebugScreenInitEx(sceGeEdramGetAddr(), PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
-    pspDebugScreenEnableBackColor(0);
-    g_draw_buf = g_fbp0;
+    /* Fuente oficial del sistema XMB de Sony PSP (solo lectura desde flash0:/font/) */
+    intraFontInit();
+    g_font = intraFontLoad("flash0:/font/ltn8.pgf", INTRAFONT_CACHE_MED);
+    if (!g_font) {
+        g_font = intraFontLoad("flash0:/font/ltn0.pgf", INTRAFONT_CACHE_MED);
+    }
     return 0;
 }
 
 void ui_shutdown(void) {
+    ui_invalidate_cache();
+    if (g_font) {
+        intraFontUnload(g_font);
+        g_font = NULL;
+    }
+    intraFontShutdown();
     sceGuTerm();
 }
 
 void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
                      const GameLibrary *lib, uint32_t frame_tick) {
-    uint32_t accent = pulse_electric_color(frame_tick, cfg->glow_enabled);
+    int cat = nav->active_category;
+    int count = library_count(lib, (LauncherCategory)cat);
+    int sel = (count > 0) ? nav->selected_item[cat] : 0;
+
+    if (cat != g_last_cat || sel != g_last_sel) {
+        g_last_cat = cat;
+        g_last_sel = sel;
+        g_sel_stable_frames = 0;
+    } else if (g_sel_stable_frames < 1000) {
+        g_sel_stable_frames++;
+    }
+
+    /* Interpolacion suave estilo XMB */
+    g_anim_cat += ((float)cat - g_anim_cat) * 0.22f;
+    g_anim_sel += ((float)sel - g_anim_sel) * 0.25f;
+
+    const LibraryEntry *active_entry = (count > 0) ? &lib->items[cat][sel] : NULL;
+    if (active_entry && (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS)) {
+        update_pic1_for_path(active_entry->path);
+    } else {
+        update_pic1_for_path(NULL);
+    }
+
+    int pulse = (int)(frame_tick & 63);
+    int tri = (pulse < 32) ? pulse : (63 - pulse);
+    uint32_t accent = cfg->glow_enabled
+        ? ABGR(255, (tri * 65) / 31, 175 + (tri * 55) / 31, 255)
+        : COL_ELECTRIC;
 
     sceGuStart(GU_DIRECT, g_gu_list);
 
-    /* 1. Fondo PlayStation moderno: negro profundo -> azul noche -> negro */
-    draw_rect_grad(0, 0, SCR_WIDTH, 136, COL_BG_TOP, COL_BG_MID);
-    draw_rect_grad(0, 136, SCR_WIDTH, 136, COL_BG_MID, COL_BG_BOT);
+    /* 1. Fondo XMB negro-azul + PIC1.PNG del juego seleccionado atenuado suavemente */
+    draw_rect_grad(0, 0, SCR_WIDTH, 140, COL_BG_TOP, COL_BG_MID);
+    draw_rect_grad(0, 140, SCR_WIDTH, 132, COL_BG_MID, COL_BG_BOT);
 
-    /* 2. Barra superior de estado (y = 0..24) */
-    draw_rect_grad(0, 0, SCR_WIDTH, 23, COL_HEADER_TOP, COL_HEADER_BOT);
-    draw_rect(0, 23, SCR_WIDTH, 1, COL_ELECTRIC_DIM);
-
-    /* 3. Barra de 8 categorias alineada exactamente a la cuadricula de 7 px (cols 3,11,19,27,35,43,51,59) */
-    for (int i = 0; i < MAX_CATEGORIES; i++) {
-        int col = 3 + (i * 8);
-        int tx = (col * 7) - 13; /* 3 chars = 21 px -> caja 48 px centrada */
-        int tw = 48;
-        if (i == nav->active_category) {
-            draw_rect_grad(tx, 27, tw, 19, COL_SEL_TOP, COL_SEL_BOT);
-            draw_rect(tx, 27, tw, 1, COL_GLOW_SOFT);
-            draw_rect(tx, 45, tw, 2, accent);
-        } else {
-            draw_rect(tx, 28, tw, 17, COL_TAB_IDLE);
-            draw_rect(tx, 45, tw, 1, COL_CARD_BORDER);
-        }
+    if (g_pic1_tex.pixels && g_pic1_alpha > 0.02f) {
+        uint8_t a = (uint8_t)(g_pic1_alpha * 135.0f);
+        draw_texture_rect(&g_pic1_tex, 0, 0, SCR_WIDTH, SCR_HEIGHT, ABGR(a, 255, 255, 255));
+        draw_rect_grad(0, 0, SCR_WIDTH, SCR_HEIGHT, ABGR(165, 3, 8, 20), ABGR(215, 2, 6, 16));
     }
 
-    /* 4. Banda de categoria activa + contador (y = 50..67, texto en row 7 = y 56..64) */
-    draw_rect(12, 50, SCR_WIDTH - 24, 18, COL_SUBBAR_BG);
-    draw_rect(12, 50, 4, 18, accent);
-    draw_rect(12, 67, SCR_WIDTH - 24, 1, COL_CARD_BORDER);
+    /* 2. Ondas luminosas estilo PSP XMB */
+    draw_xmb_waves(frame_tick, cfg->glow_enabled);
 
-    /* 5. Tarjetas de elementos: paso EXACTO de 32 px (= 4 filas de 8 px) para centrado perfecto */
-    int cat = nav->active_category;
-    int count = library_count(lib, (LauncherCategory)cat);
-    int start = nav->scroll_offset[cat];
-    int visible = 5;
-    for (int row = 0; row < visible; row++) {
-        int idx = start + row;
-        if (idx >= count) break;
-        int text_row = 10 + (row * 4);       /* rows: 10, 14, 18, 22, 26 -> y: 80,112,144,176,208 */
-        int cy = (text_row * 8) - 8;         /* y: 72, 104, 136, 168, 200 (8 px margen arriba/abajo) */
-        int ch = 24;
-        int is_sel = (idx == nav->selected_item[cat]);
+    /* 3. Barra horizontal XMB de 8 categorias (foco en x = 112) */
+    const float focus_x = 112.0f;
+    const float spacing_x = 68.0f;
+    for (int i = 0; i < MAX_CATEGORIES; i++) {
+        int ix = (int)(focus_x + ((float)i - g_anim_cat) * spacing_x);
+        if (ix < -30 || ix > SCR_WIDTH + 30) continue;
+        draw_category_icon(i, ix, 42, (i == cat), accent);
+    }
 
-        if (is_sel) {
-            draw_rect_grad(12, cy, SCR_WIDTH - 24, ch, COL_SEL_TOP, COL_SEL_BOT);
-            draw_rect(12, cy, 4, ch, accent);
-            draw_rect(12, cy, SCR_WIDTH - 24, 1, COL_GLOW_SOFT);
-            draw_rect(12, cy + ch - 1, SCR_WIDTH - 24, 1, accent);
-        } else {
-            draw_rect_grad(12, cy, SCR_WIDTH - 24, ch, COL_CARD_TOP, COL_CARD_BOT);
-            draw_rect(12, cy, SCR_WIDTH - 24, 1, COL_CARD_BORDER);
-            if (!lib->items[cat][idx].valid) {
-                draw_rect(12, cy, 4, ch, COL_WARN);
+    /* Linea divisoria sutil bajo la barra XMB */
+    draw_rect(24, 72, SCR_WIDTH - 48, 1, ABGR(95, 0, 170, 255));
+
+    /* 4. Columna vertical XMB con portadas reales ICON0.PNG (144x80) */
+    int loaded_this_frame = 0;
+    if (count > 0 && !nav->quick_menu_open) {
+        for (int delta = -1; delta <= 2; delta++) {
+            int idx = sel + delta;
+            if (idx < 0 || idx >= count) continue;
+
+            const LibraryEntry *it = &lib->items[cat][idx];
+            int is_sel = (delta == 0);
+            int is_media_cat = (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS);
+
+            int allow_load = (is_media_cat && !loaded_this_frame && (is_sel || g_sel_stable_frames >= 6));
+            const GuTexture *icon = is_media_cat ? get_cached_icon(it->path, frame_tick, allow_load) : NULL;
+            if (allow_load && icon) loaded_this_frame = 1;
+
+            if (is_sel) {
+                /* Tarjeta principal con portada nativa 144x80 + marco luminoso azul electrico */
+                int cx = 36, cy = 104, cw = 144, ch = 80;
+                draw_rect(cx - 2, cy - 2, cw + 4, ch + 4, accent);
+                draw_rect(cx, cy, cw, ch, ABGR(220, 10, 20, 42));
+                if (icon) {
+                    draw_texture_rect(icon, cx, cy, cw, ch, COL_WHITE);
+                } else {
+                    draw_rect_grad(cx, cy, cw, ch, ABGR(230, 14, 38, 78), ABGR(230, 6, 16, 36));
+                }
+                /* Panel translucido para metadatos a la derecha de la portada */
+                draw_rect_grad(192, 108, 268, 72, ABGR(145, 8, 24, 54), ABGR(95, 4, 12, 28));
+                draw_rect(192, 108, 3, 72, accent);
+            } else {
+                /* Entradas vecinas en cascada XMB */
+                int ny = (delta == -1) ? 76 : (delta == 1 ? 194 : 226);
+                int nw = 54, nh = 28;
+                int nx = 80;
+                draw_rect(nx, ny, nw, nh, ABGR(140, 12, 24, 46));
+                if (icon) {
+                    draw_texture_rect(icon, nx, ny, nw, nh, ABGR(185, 220, 230, 245));
+                }
             }
         }
     }
 
-    /* 6. Dock inferior (y = 236..272) */
-    draw_rect_grad(0, 236, SCR_WIDTH, 36, COL_HEADER_BOT, COL_HEADER_TOP);
-    draw_rect(0, 236, SCR_WIDTH, 1, COL_ELECTRIC_DIM);
+    /* 5. HUD superior derecho: bateria grafica */
+    int batt = scePowerGetBatteryLifePercent();
+    if (batt < 0 || batt > 100) batt = 100;
+    draw_rect(438, 10, 24, 10, ABGR(180, 190, 210, 235));
+    draw_rect(462, 13, 2, 4, ABGR(180, 190, 210, 235));
+    draw_rect(440, 12, 20, 6, ABGR(220, 5, 12, 24));
+    int fill_w = (batt * 20) / 100;
+    uint32_t batt_col = (batt <= 20) ? ABGR(255, 255, 80, 80) : accent;
+    if (fill_w > 0) draw_rect(440, 12, fill_w, 6, batt_col);
 
-    /* 7. Modal de acceso rapido (START) */
+    /* 6. Superposicion de acceso rapido (START) */
     if (nav->quick_menu_open) {
-        draw_rect_grad(44, 62, 392, 148, COL_MODAL_TOP, COL_MODAL_BOT);
-        draw_rect(44, 62, 392, 2, accent);
-        draw_rect(44, 208, 392, 2, COL_ELECTRIC_DIM);
-        draw_rect(44, 62, 2, 148, COL_ELECTRIC_DIM);
-        draw_rect(434, 62, 2, 148, COL_ELECTRIC_DIM);
+        draw_rect(0, 0, SCR_WIDTH, SCR_HEIGHT, ABGR(150, 2, 6, 14));
+        draw_rect_grad(64, 58, 352, 154, ABGR(240, 10, 24, 54), ABGR(240, 5, 12, 28));
+        draw_rect(64, 58, 352, 2, accent);
+        draw_rect(64, 210, 352, 2, ABGR(180, 0, 110, 195));
+    }
+
+    /* 7. Tipografia oficial Sony PSP XMB (intraFont) renderizada por hardware GU */
+    if (g_font) {
+        ScePspDateTime now;
+        int has_time = (sceRtcGetCurrentClockLocalTime(&now) == 0);
+
+        intraFontSetStyle(g_font, 0.56f, COL_SILVER, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_RIGHT);
+        if (has_time) {
+            intraFontPrintf(g_font, 432.0f, 19.0f, "%02d:%02d  |  %s",
+                            now.hour, now.minute,
+                            cfg->cpu_profile == 2 ? "333MHz" : (cfg->cpu_profile == 0 ? "222MHz" : "266MHz"));
+        } else {
+            intraFontPrintf(g_font, 432.0f, 19.0f, "%s | %d%%", cfg->storage_root, batt);
+        }
+
+        /* Nombre de la categoria activa bajo el icono XMB */
+        intraFontSetStyle(g_font, 0.62f, COL_GLOW_BRIGHT, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_CENTER);
+        intraFontPrintf(g_font, focus_x, 66.0f, "%s", library_category_name((LauncherCategory)cat));
+
+        /* Contador sutil a la derecha de la linea XMB */
+        intraFontSetStyle(g_font, 0.52f, COL_MUTED, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_RIGHT);
+        intraFontPrintf(g_font, 456.0f, 66.0f, "%d elementos  (%s)", count, cfg->storage_root);
+
+        if (nav->quick_menu_open) {
+            intraFontSetStyle(g_font, 0.72f, COL_GLOW_BRIGHT, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_CENTER);
+            intraFontPrint(g_font, 240.0f, 84.0f, "ACCESO RAPIDO  |  PSP GO");
+
+            intraFontSetStyle(g_font, 0.58f, COL_WHITE, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+            intraFontPrintf(g_font, 86.0f, 114.0f, "Almacenamiento:  %s", cfg->storage_root);
+            intraFontPrintf(g_font, 86.0f, 136.0f, "Perfil CPU:      %s", config_cpu_profile_label(cfg->cpu_profile));
+            intraFontPrintf(g_font, 86.0f, 158.0f, "Bateria:         %d%%", batt);
+
+            intraFontSetStyle(g_font, 0.56f, ABGR(255, 110, 235, 180), COL_SHADOW, 0.0f, INTRAFONT_ALIGN_CENTER);
+            intraFontPrint(g_font, 240.0f, 194.0f, "[X] Cambiar CPU    [O / START] Cerrar");
+        } else if (count == 0) {
+            intraFontSetStyle(g_font, 0.64f, COL_SILVER, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_CENTER);
+            intraFontPrintf(g_font, 240.0f, 152.0f, "Sin contenido en %s", library_category_name((LauncherCategory)cat));
+        } else {
+            for (int delta = -1; delta <= 2; delta++) {
+                int idx = sel + delta;
+                if (idx < 0 || idx >= count) continue;
+                const LibraryEntry *it = &lib->items[cat][idx];
+
+                if (delta == 0) {
+                    intraFontSetStyle(g_font, 0.72f, COL_WHITE, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+                    intraFontPrintColumn(g_font, 204.0f, 130.0f, 246.0f, it->title);
+
+                    intraFontSetStyle(g_font, 0.54f, COL_GLOW_BRIGHT, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+                    if (it->size_mb > 0) {
+                        intraFontPrintf(g_font, 204.0f, 154.0f, "%s  •  %lu MB", it->tag, (unsigned long)it->size_mb);
+                    } else {
+                        intraFontPrintf(g_font, 204.0f, 154.0f, "%s", it->tag);
+                    }
+
+                    intraFontSetStyle(g_font, 0.52f, ABGR(255, 130, 235, 190), COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+                    if (cat == CAT_SETTINGS) {
+                        intraFontPrint(g_font, 204.0f, 172.0f, "[X] Aplicar ajuste");
+                    } else if (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS) {
+                        intraFontPrint(g_font, 204.0f, 172.0f, it->valid ? "[X] Iniciar ahora" : "[!] Imagen no valida");
+                    }
+                } else {
+                    float ty = (delta == -1) ? 94.0f : (delta == 1 ? 212.0f : 244.0f);
+                    intraFontSetStyle(g_font, 0.56f, COL_MUTED, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+                    intraFontPrintf(g_font, 144.0f, ty, "%.38s", it->title);
+                }
+            }
+        }
+
+        /* Leyenda inferior limpia y discreta */
+        intraFontSetStyle(g_font, 0.48f, COL_SILVER, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+        intraFontPrint(g_font, 16.0f, 265.0f, "D-PAD: Navegar   [X] Iniciar   [O] Atras   [START] Rapido   [HOME] XMB");
     }
 
     sceGuFinish();
     sceGuSync(0, 0);
-
-    /* 8. Capa de texto alineada exactamente a la cuadricula de 7x8 px */
-    pspDebugScreenSetOffset((int)(uintptr_t)g_draw_buf);
-
-    int batt = scePowerGetBatteryLifePercent();
-    pspDebugScreenSetXY(2, 1);
-    pspDebugScreenSetTextColor(ABGR(255, 50, 205, 255));
-    pspDebugScreenPrintf("PSP GO // PLAYSTATION");
-
-    pspDebugScreenSetXY(41, 1);
-    pspDebugScreenSetTextColor(ABGR(255, 180, 200, 230));
-    pspDebugScreenPrintf("%s | BAT:%3d%% | %s",
-                         cfg->storage_root,
-                         (batt >= 0 && batt <= 100) ? batt : 100,
-                         cfg->cpu_profile == 2 ? "333MHz" : (cfg->cpu_profile == 0 ? "222MHz" : "266MHz"));
-
-    static const char *const k_short_tabs[MAX_CATEGORIES] = {
-        "PSP", "PS1", "EMU", "APP", "MUS", "VID", "NET", "CFG"
-    };
-    for (int i = 0; i < MAX_CATEGORIES; i++) {
-        int col = 3 + (i * 8);
-        pspDebugScreenSetXY(col, 4);
-        pspDebugScreenSetTextColor(i == nav->active_category ? ABGR(255, 240, 248, 255)
-                                                             : ABGR(255, 140, 165, 200));
-        pspDebugScreenPrintf("%s", k_short_tabs[i]);
-    }
-
-    /* Banda de titulo de categoria */
-    pspDebugScreenSetXY(3, 7);
-    pspDebugScreenSetTextColor(ABGR(255, 110, 225, 255));
-    pspDebugScreenPrintf("%s", library_category_name((LauncherCategory)cat));
-
-    pspDebugScreenSetXY(52, 7);
-    pspDebugScreenSetTextColor(ABGR(255, 155, 180, 215));
-    pspDebugScreenPrintf("%2d ELEMENTOS", count);
-
-    if (nav->quick_menu_open) {
-        pspDebugScreenSetXY(10, 10);
-        pspDebugScreenSetTextColor(ABGR(255, 90, 225, 255));
-        pspDebugScreenPrintf("ACCESO RAPIDO  |  PSP GO N1000");
-
-        pspDebugScreenSetXY(10, 13);
-        pspDebugScreenSetTextColor(ABGR(255, 230, 238, 250));
-        pspDebugScreenPrintf("Almacenamiento : %s", cfg->storage_root);
-
-        pspDebugScreenSetXY(10, 15);
-        pspDebugScreenPrintf("Perfil CPU     : %s", config_cpu_profile_label(cfg->cpu_profile));
-
-        pspDebugScreenSetXY(10, 17);
-        pspDebugScreenPrintf("Efecto brillo  : %s", cfg->glow_enabled ? "ACTIVO" : "APAGADO");
-
-        pspDebugScreenSetXY(10, 21);
-        pspDebugScreenSetTextColor(ABGR(255, 110, 235, 180));
-        pspDebugScreenPrintf("[X] Cambiar CPU     [O / START] Cerrar");
-    } else if (count == 0) {
-        pspDebugScreenSetXY(4, 14);
-        pspDebugScreenSetTextColor(ABGR(255, 155, 175, 205));
-        pspDebugScreenPrintf("Sin elementos en %s (%s).",
-                             library_category_name((LauncherCategory)cat), cfg->storage_root);
-    } else {
-        for (int row = 0; row < visible; row++) {
-            int idx = start + row;
-            if (idx >= count) break;
-            const LibraryEntry *it = &lib->items[cat][idx];
-            int text_row = 10 + (row * 4);
-            int is_sel = (idx == nav->selected_item[cat]);
-
-            pspDebugScreenSetXY(3, text_row);
-            pspDebugScreenSetTextColor(tag_color(it->tag, it->valid));
-            pspDebugScreenPrintf("[%-3.3s]", it->tag);
-
-            pspDebugScreenSetXY(10, text_row);
-            pspDebugScreenSetTextColor(is_sel ? ABGR(255, 255, 255, 255) : ABGR(255, 205, 218, 238));
-            pspDebugScreenPrintf("%-44.44s", it->title);
-
-            if (it->size_mb > 0) {
-                pspDebugScreenSetXY(56, text_row);
-                pspDebugScreenSetTextColor(is_sel ? ABGR(255, 120, 225, 255) : ABGR(255, 130, 155, 190));
-                pspDebugScreenPrintf("%4lu MB", (unsigned long)it->size_mb);
-            }
-        }
-    }
-
-    pspDebugScreenSetXY(2, 30);
-    pspDebugScreenSetTextColor(ABGR(255, 110, 215, 255));
-    pspDebugScreenPrintf("%-64.64s", nav->status_line);
-
-    pspDebugScreenSetXY(2, 32);
-    pspDebugScreenSetTextColor(ABGR(255, 145, 170, 205));
-    pspDebugScreenPrintf("D-PAD:Navegar   X:Sel   O:Atras   START:Rapido   HOME:Salir");
-
     sceDisplayWaitVblankStart();
-    g_draw_buf = sceGuSwapBuffers();
+    sceGuSwapBuffers();
 }

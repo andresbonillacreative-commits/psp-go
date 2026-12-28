@@ -1,4 +1,5 @@
 #include "fs_scanner.h"
+#include "../media/cover_loader.h"
 #include <pspiofilemgr.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -107,6 +108,13 @@ static void scan_iso_dir(const char *storage_root, GameLibrary *lib) {
             snprintf(entry.path, sizeof(entry.path), "%s/%s", dir_path, dent.d_name);
             entry.size_mb = (uint32_t)(dent.d_stat.st_size / (1024 * 1024));
             entry.valid = fs_validate_psp_image(entry.path, entry.tag, sizeof(entry.tag));
+            if (entry.valid) {
+                char sfo_title[MAX_TITLE_LEN];
+                if (cover_read_sfo_title(entry.path, sfo_title, sizeof(sfo_title)) == 0 && sfo_title[0] != '\0') {
+                    strncpy(entry.title, sfo_title, sizeof(entry.title) - 1);
+                    entry.title[sizeof(entry.title) - 1] = '\0';
+                }
+            }
             library_add_entry(lib, CAT_PSP_GAMES, &entry);
         }
         memset(&dent, 0, sizeof(dent));
@@ -129,6 +137,10 @@ static void scan_psp_game_dir(const char *storage_root, GameLibrary *lib) {
             continue;
         }
         if (FIO_SO_ISDIR(dent.d_stat.st_attr)) {
+            if (contains_ci(dent.d_name, "PSPGoModernLauncher")) {
+                memset(&dent, 0, sizeof(dent));
+                continue;
+            }
             char eboot_path[256];
             snprintf(eboot_path, sizeof(eboot_path), "%s/%s/EBOOT.PBP", dir_path, dent.d_name);
             SceIoStat st;
@@ -137,6 +149,11 @@ static void scan_psp_game_dir(const char *storage_root, GameLibrary *lib) {
                 memset(&entry, 0, sizeof(entry));
                 strncpy(entry.title, dent.d_name, sizeof(entry.title) - 1);
                 strncpy(entry.path, eboot_path, sizeof(entry.path) - 1);
+                char sfo_title[MAX_TITLE_LEN];
+                if (cover_read_sfo_title(eboot_path, sfo_title, sizeof(sfo_title)) == 0 && sfo_title[0] != '\0') {
+                    strncpy(entry.title, sfo_title, sizeof(entry.title) - 1);
+                    entry.title[sizeof(entry.title) - 1] = '\0';
+                }
                 entry.size_mb = (uint32_t)(st.st_size / (1024 * 1024));
                 entry.valid = 1;
 
