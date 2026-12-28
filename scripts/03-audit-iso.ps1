@@ -93,6 +93,18 @@ foreach ($f in $allFiles) {
 
 $pluginsDiag = Get-PspPluginsDiagnostic -RootPath $sourceRoot
 
+$duplicates = @()
+if (-not $SkipHash -and $gameItems.Count -gt 1) {
+    $dupGroups = @($gameItems | Where-Object { $_.SHA256 } | Group-Object -Property SHA256 | Where-Object { $_.Count -gt 1 })
+    foreach ($g in $dupGroups) {
+        $duplicates += [PSCustomObject]@{
+            SHA256 = $g.Name
+            Count  = $g.Count
+            Files  = @($g.Group | ForEach-Object { $_.RelativePath })
+        }
+    }
+}
+
 if ($gameItems.Count -gt 0) {
     $gameItems | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $csvPath
     $gameItems | Format-Table Name, FormatDetected, HeaderValid, SizeGiB, Status, Issues -AutoSize
@@ -100,6 +112,11 @@ if ($gameItems.Count -gt 0) {
     "Name,RelativePath,Extension,FormatDetected,HeaderValid,VolumeLabel,SizeBytes,SizeGiB,Status,Issues,SHA256,FullPath" |
         Set-Content -LiteralPath $csvPath -Encoding UTF8
     Write-ToolkitLog -Message "No se encontraron archivos .iso ni .cso dentro de $isoRoot." -Level WARN -LogPath $logPath
+}
+
+if ($duplicates.Count -gt 0) {
+    Write-ToolkitLog -Message "Se detectaron $($duplicates.Count) grupos de juegos duplicados por SHA-256:" -Level WARN -LogPath $logPath
+    $duplicates | Format-Table Count, SHA256, @{ Name = "Files"; Expression = { $_.Files -join " | " } } -AutoSize
 }
 
 if ($unexpectedFiles.Count -gt 0) {
@@ -119,6 +136,7 @@ $summary = [PSCustomObject]@{
     ValidGames       = @($gameItems | Where-Object { $_.Status -eq "OK" }).Count
     WarnGames        = @($gameItems | Where-Object { $_.Status -eq "WARN" }).Count
     InvalidGames     = @($gameItems | Where-Object { $_.Status -eq "INVALID" }).Count
+    DuplicateGroups  = @($duplicates)
     UnexpectedFiles  = @($unexpectedFiles)
     PluginsSummary   = $pluginsDiag
     Games            = @($gameItems)

@@ -1,80 +1,122 @@
 # PSP Go Modernization Toolkit
 
-Toolkit inicial para diagnosticar y respaldar una Sony PSP Go N1000 con firmware 6.61 PRO-C y almacenamiento interno `ef0:`.
+Toolkit modular y seguro en **PowerShell (Windows 10/11)** + **C / PSPSDK (PSPDEV)** para diagnosticar, respaldar, auditar juegos ISO/CSO, preparar una migración segura a **ARK-5** y desarrollar un **launcher PlayStation moderno** (`480x272`) para **Sony PSP Go N1000** (`ef0:`).
+
+---
+
+## ¿Qué problema resuelve?
+
+Muchas **Sony PSP Go N1000** con CFW antiguo (`6.61 PRO-C` temporal) presentan lentitud en el menú/juegos o dejan de mostrar sus juegos `.iso`/`.cso` en `ef0:/ISO/`. Este proyecto ofrece un flujo reproducible, auditado y seguro antes de tocar la consola:
+
+1. **Diagnóstico de solo lectura**: detecta la unidad USB asignada por Windows (sin asumir `E:`), inspecciona `PSP/`, `ISO/`, `GAME/`, `SAVEDATA/` y `seplugins/`, y detecta errores clásicos de PSP Go (como plugins apuntando a `ms0:/` en vez de `ef0:/`).
+2. **Respaldo íntegro con verificación SHA-256**: copia toda la memoria interna `ef0:` al PC con `robocopy` (soporta `-WhatIf`, verificación de espacio libre y `-AllowResume`) y comprueba bit por bit todos los archivos.
+3. **Auditoría profunda de ISO y CSO**: valida cabeceras binarias **ISO9660 (`CD001`)** y **CSO (`CISO`)**, calcula SHA-256, detecta duplicados, archivos sin extraer (`.zip`/`.7z`/`.rar`), subcarpetas anidadas, dobles extensiones y nombres problemáticos.
+4. **Pre-vuelo y guía oficial para ARK-5**: valida prerrequisitos en modo solo lectura y documenta el procedimiento seguro y reversible (temporal primero) usando solo los repositorios oficiales de `PSP-Arkfive`.
+5. **Base de Launcher Homebrew en C (`launcher/`)**: prototipo nativo para `480x272` con `PSP_HEAP_SIZE_KB`, callback de salida limpio (`HOME`) y sincronización `VSync`, listo para evolucionar a motor gráfico `sceGu`.
+
+---
 
 ## Filosofía de seguridad
 
-- Fase inicial: solo lectura del dispositivo y copia de seguridad al PC.
-- No instala CFW, no escribe en `flash0:`, no modifica IPL/cIPL, no formatea ni elimina archivos.
-- No descarga ni redistribuye firmware oficial ni paquetes CFW.
-- Toda escritura futura a la PSP requiere una fase separada, revisión del paquete oficial y confirmación humana.
+- **Solo lectura por defecto hacia la PSP**: los scripts de diagnóstico y auditoría nunca modifican, renombran ni borran archivos de la consola.
+- **Respaldo siempre hacia el PC** antes de cualquier cambio, con verificación SHA-256 al 100%.
+- **Sin descargas ni instalaciones automáticas de firmware/CFW**: el usuario descarga manualmente desde fuentes oficiales y confirma cada operación.
+- **Nunca escribe en `flash0:`, `flash1:`, NAND ni IPL/cIPL** desde scripts automatizados.
+- Consulta las reglas completas en [AGENTS.md](AGENTS.md) y [docs/SAFETY.md](docs/SAFETY.md).
 
-## Estructura
+---
 
-- `scripts/lib/ToolkitCommon.psm1`: módulo compartido de configuración, logs, validación binaria ISO9660/CSO y diagnóstico de plugins PSP Go (`ef0:` vs `ms0:`).
-- `scripts/01-detect-psp.ps1`: detecta unidades, estructura PSP, indicios CFW y conflictos de `seplugins` (solo lectura, con reporte en `reports/`).
-- `scripts/02-backup-psp.ps1`: copia el contenido de la PSP al PC con soporte `-WhatIf`, verificación de espacio libre y reanudación segura (`-AllowResume`). No escribe en la PSP.
-- `scripts/03-audit-iso.ps1`: diagnostica por qué no aparecen las ISO/CSO (cabeceras `CD001`/`CISO`, archivos comprimidos sin extraer, subcarpetas, nombres, plugins y SHA-256). Solo lectura.
-- `scripts/04-verify-backup.ps1`: compara inventarios y hashes SHA-256 del respaldo y genera informe JSON.
-- `scripts/05-ark5-preflight.ps1`: valida prerrequisitos de solo lectura antes de planificar una migración a ARK-5 (no descarga ni instala firmware).
-- `scripts/06-check-pspdev.ps1`: comprueba disponibilidad de WSL2, Ubuntu, PSPDEV y PPSSPP.
-- `tests/Run-Tests.ps1` y `tests/Toolkit.Tests.ps1`: suite de pruebas automatizadas sobre entorno simulado (ejecuta `.\tests\Run-Tests.ps1` para validar todas las herramientas sin conectar la PSP).
-- `config/toolkit.json`: configuración local y banderas de seguridad.
-- `launcher/`: prototipo MVP del launcher homebrew en C/PSPSDK (`480x272`, callback de salida limpio y VSync).
-- `docs/`: procedimiento, seguridad y hoja de ruta técnica.
+## Estructura del repositorio
 
-## Requisitos del PC
+```text
+PSP-Go-Modernization-Toolkit/
+├── config/
+│   └── toolkit.json               # Configuración del dispositivo y banderas de seguridad
+├── docs/
+│   ├── SAFETY.md                  # Reglas de seguridad y límites de operación
+│   ├── ARK5_MIGRATION_GUIDE.md    # Guía técnica oficial 6.61 PRO-C -> ARK-5 para PSP Go N1000
+│   ├── DEV_ENVIRONMENT.md         # Instalación de WSL2 + Ubuntu + PSPDEV
+│   └── ROADMAP.md                 # Hoja de ruta por hitos
+├── launcher/
+│   ├── Makefile                   # Compilación PRX/EBOOT.PBP para FW 6.61
+│   ├── README.md                  # Documentación del launcher MVP
+│   └── src/main.c                 # Prototipo C (480x272, exit callback, VSync, control por flancos)
+├── reports/                       # Informes JSON, CSV y logs generados localmente (ignorados en Git)
+├── scripts/
+│   ├── lib/ToolkitCommon.psm1     # Módulo compartido (config, logs, cabeceras ISO/CSO, plugins)
+│   ├── 01-detect-psp.ps1          # Detección de unidad, estructura PSP y conflictos seplugins
+│   ├── 02-backup-psp.ps1          # Respaldo seguro PSP -> PC (-WhatIf y -AllowResume)
+│   ├── 03-audit-iso.ps1           # Auditoría ISO/CSO, cabeceras, duplicados SHA-256 y causas XMB
+│   ├── 04-verify-backup.ps1       # Verificación de integridad inventario + SHA-256
+│   ├── 05-ark5-preflight.ps1      # Pre-vuelo de solo lectura para migración a ARK-5
+│   └── 06-check-pspdev.ps1        # Comprobación de WSL2, Ubuntu, PSPDEV y PPSSPP
+└── tests/
+    ├── Run-Tests.ps1              # Suite automatizada sin dependencias externas (10 pruebas)
+    └── Toolkit.Tests.ps1          # Suite compatible con Pester
+```
 
-- Windows 10 de 64 bits o Windows 11.
-- PowerShell 5.1 o PowerShell 7.
-- Antigravity IDE.
-- Cable USB de datos para PSP Go.
-- Espacio libre en disco mayor que el contenido usado de la memoria interna.
+---
 
-## Inicio rápido
+## Requisitos
 
-1. Extrae el ZIP en una carpeta sencilla, por ejemplo `C:\PSP-Go-Modernization-Toolkit` (evita OneDrive y rutas con caracteres especiales).
-2. Abre esa carpeta como proyecto en Antigravity.
-3. Revisa `AGENTS.md` y `docs/SAFETY.md`.
-4. Conecta la PSP, activa Ajustes > Conexión USB.
-5. Abre PowerShell en la carpeta del proyecto.
-6. Ejecuta:
+- **PC**: Windows 10 (64 bits) o Windows 11, PowerShell 5.1 o PowerShell 7.
+- **Consola**: Sony PSP Go N1000 (memoria interna `ef0:`) y cable USB de datos.
+- **Espacio libre en PC**: superior al espacio usado en la memoria interna de la PSP Go.
+- **Opcional (para compilar el launcher en C)**: WSL2 + Ubuntu + PSPDEV oficial y emulador PPSSPP (ver [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md)).
+
+---
+
+## Cómo usarlo paso a paso
+
+1. Clona el repositorio y abre PowerShell en la carpeta del proyecto:
 
 ```powershell
+git clone https://github.com/andresbonillacreative-commits/psp-go.git
+cd psp-go
 Set-ExecutionPolicy -Scope Process Bypass
+```
+
+2. *(Opcional)* Ejecuta la suite de pruebas automatizadas en un entorno simulado (no requiere conectar la PSP):
+
+```powershell
+.\tests\Run-Tests.ps1
+```
+
+3. Conecta tu PSP Go por USB y activa **Ajustes > Conexión USB**.
+4. Detecta la letra de unidad asignada por Windows (solo lectura):
+
+```powershell
 .\scripts\01-detect-psp.ps1
 ```
 
-7. Identifica la letra que Windows asignó a la memoria PSP.
-8. Ejecuta el respaldo (sustituye `E` por la letra correcta):
+5. Realiza un respaldo completo hacia tu PC (sustituye `E` por la letra detectada en tu equipo):
 
 ```powershell
 .\scripts\02-backup-psp.ps1 -SourceDrive E -Destination "$env:USERPROFILE\PSP_GO_BACKUP"
 ```
 
-9. Audita los juegos:
+6. Verifica la integridad SHA-256 al 100%:
+
+```powershell
+.\scripts\04-verify-backup.ps1 -SourceDrive E -BackupPath "$env:USERPROFILE\PSP_GO_BACKUP"
+```
+
+7. Audita tus juegos ISO/CSO (cabeceras binarias, duplicados, archivos no soportados y plugins):
 
 ```powershell
 .\scripts\03-audit-iso.ps1 -SourceDrive E
 ```
 
-La letra de unidad no se presupone. Confirma siempre que corresponde a la PSP y no a otro disco.
+8. Si planeas migrar a **ARK-5**, ejecuta primero el pre-vuelo de solo lectura y sigue la guía oficial en [docs/ARK5_MIGRATION_GUIDE.md](docs/ARK5_MIGRATION_GUIDE.md):
 
-## SDK para desarrollar el launcher
+```powershell
+.\scripts\05-ark5-preflight.ps1 -SourceDrive E
+```
 
-El SDK comunitario PSPDEV recomienda en Windows usar WSL con Ubuntu. Consulta `docs/DEV_ENVIRONMENT.md` y la guía oficial:
-https://pspdev.github.io/installation/windows.html
+---
 
-No instales toolchains descargadas de sitios no oficiales.
+## Referencias oficiales
 
-## Firmware
-
-La migración PRO-C a ARK-5 no forma parte de estos scripts. Primero recopila el diagnóstico, valida el respaldo, identifica exactamente PRO-C/PRO-C2 y revisa las instrucciones vigentes del proyecto oficial:
-https://github.com/PSP-Arkfive/ARK-5
-https://github.com/PSP-Arkfive/FasterARK
-
-No ejecutes instaladores de cIPL/New cIPL ni opciones de escritura de flash durante el diagnóstico inicial. En PSP Go, confirma siempre la variante y el método específico del modelo.
-
-## Launcher
-
-La carpeta `launcher/` contiene un esqueleto mínimo de aplicación PSP. Se compilará con PSPDEV/PSPSDK. El primer hito es mostrar una pantalla estática a 480x272, leer controles físicos y salir limpiamente. La lectura de juegos/portadas se añadirá después de comprobar APIs y compatibilidad en hardware real.
+- **ARK-5 (PSP-Arkfive)**: https://github.com/PSP-Arkfive/ARK-5
+- **FasterARK (Releases oficiales)**: https://github.com/PSP-Arkfive/FasterARK/releases
+- **PSPDEV (Instalación en Windows/WSL2)**: https://pspdev.github.io/installation/windows.html
