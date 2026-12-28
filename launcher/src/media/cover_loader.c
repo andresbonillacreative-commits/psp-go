@@ -62,12 +62,10 @@ static int disc_open(DiscReader *dr, const char *path) {
             return -1;
         }
         dr->total_blocks = (uint32_t)(uncomp / 2048);
-        /* Solo necesitamos indexar los primeros bloques si el archivo es gigante, o toda la tabla (~3 MB max) */
-        if (dr->total_blocks > 900000) {
-            sceIoClose(dr->fd);
-            return -1;
-        }
-        size_t table_bytes = (size_t)(dr->total_blocks + 1) * sizeof(uint32_t);
+        /* Solo indexamos hasta los primeros 65536 sectores (128 MB), donde viven PVD/PARAM.SFO/ICON0/PIC1 */
+        uint32_t index_cap = (dr->total_blocks > 65536) ? 65536 : dr->total_blocks;
+        dr->total_blocks = index_cap;
+        size_t table_bytes = (size_t)(index_cap + 1) * sizeof(uint32_t);
         dr->index_table = (uint32_t *)malloc(table_bytes);
         if (!dr->index_table) {
             sceIoClose(dr->fd);

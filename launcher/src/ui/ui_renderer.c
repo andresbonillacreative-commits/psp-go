@@ -33,7 +33,7 @@ typedef struct {
 } ColorVertex;
 
 typedef struct {
-    float    u, v;
+    int16_t  u, v;
     uint32_t color;
     int16_t  x, y, z;
 } TexVertex;
@@ -85,42 +85,46 @@ static void draw_texture_rect(const GuTexture *tex, int x, int y, int w, int h, 
     sceGuTexMode(GU_PSM_8888, 0, 0, 0);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexScale(1.0f, 1.0f);
+    sceGuTexOffset(0.0f, 0.0f);
     sceGuTexImage(0, tex->tex_w, tex->tex_h, tex->tex_w, tex->pixels);
 
-    /* Renderizado en franjas de 64 px para maximo rendimiento de cache de textura en PSP */
+    /* Renderizado en franjas de 64 px con GU_TEXTURE_16BIT (coordenadas exactas en pixeles) */
     const int slice_w = 64;
     for (int sx = 0; sx < w; sx += slice_w) {
         int cur_w = (sx + slice_w <= w) ? slice_w : (w - sx);
-        float u0 = ((float)sx / (float)w) * (float)tex->width;
-        float u1 = ((float)(sx + cur_w) / (float)w) * (float)tex->width;
+        int16_t u0 = (int16_t)((sx * tex->width) / w);
+        int16_t u1 = (int16_t)(((sx + cur_w) * tex->width) / w);
 
         TexVertex *v = (TexVertex *)sceGuGetMemory(2 * sizeof(TexVertex));
         if (!v) break;
-        v[0].u = u0; v[0].v = 0.0f;              v[0].color = tint; v[0].x = (int16_t)(x + sx);         v[0].y = (int16_t)y;       v[0].z = 0;
-        v[1].u = u1; v[1].v = (float)tex->height; v[1].color = tint; v[1].x = (int16_t)(x + sx + cur_w); v[1].y = (int16_t)(y + h); v[1].z = 0;
-        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, NULL, v);
+        v[0].u = u0; v[0].v = 0;                    v[0].color = tint; v[0].x = (int16_t)(x + sx);         v[0].y = (int16_t)y;       v[0].z = 0;
+        v[1].u = u1; v[1].v = (int16_t)tex->height; v[1].color = tint; v[1].x = (int16_t)(x + sx + cur_w); v[1].y = (int16_t)(y + h); v[1].z = 0;
+        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, NULL, v);
     }
     sceGuDisable(GU_TEXTURE_2D);
 }
 
 /* Ondas luminosas animadas estilo XMB oficial de PlayStation */
 static void draw_xmb_waves(uint32_t tick, int glow_enabled) {
+    sceGuDisable(GU_TEXTURE_2D);
     const int segs = 40;
-    const float t = (float)tick * 0.025f;
+    const float t = (float)tick * 0.045f;
     const int bands = glow_enabled ? 2 : 1;
 
     for (int b = 0; b < bands; b++) {
         ColorVertex *v = (ColorVertex *)sceGuGetMemory((segs + 1) * 2 * sizeof(ColorVertex));
         if (!v) return;
 
-        float base_y = (b == 0) ? 142.0f : 162.0f;
-        float amp = (b == 0) ? 18.0f : 12.0f;
+        float base_y = (b == 0) ? 132.0f : 158.0f;
+        float amp = (b == 0) ? 20.0f : 14.0f;
         float freq = (b == 0) ? 0.013f : 0.017f;
-        float speed = (b == 0) ? 1.0f : -0.75f;
-        float thick = (b == 0) ? 34.0f : 22.0f;
+        float speed = (b == 0) ? 1.0f : -0.8f;
+        float thick = (b == 0) ? 38.0f : 26.0f;
 
-        uint32_t col_top = (b == 0) ? ABGR(68, 0, 185, 255) : ABGR(46, 70, 215, 255);
-        uint32_t col_bot = (b == 0) ? ABGR(6, 0, 80, 180)   : ABGR(4, 0, 120, 220);
+        uint32_t col_top = (b == 0) ? ABGR(105, 0, 195, 255) : ABGR(78, 85, 225, 255);
+        uint32_t col_bot = (b == 0) ? ABGR(10, 0, 90, 195)   : ABGR(8, 0, 130, 230);
 
         for (int i = 0; i <= segs; i++) {
             int x = (i * SCR_WIDTH) / segs;
@@ -341,8 +345,21 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
     g_anim_sel += ((float)sel - g_anim_sel) * 0.25f;
 
     const LibraryEntry *active_entry = (count > 0) ? &lib->items[cat][sel] : NULL;
-    if (active_entry && (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS)) {
-        update_pic1_for_path(active_entry->path);
+    int is_media_cat = (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS);
+
+    /* Toda lectura de disco (ICON0/PIC1) ocurre ANTES de sceGuStart para evitar parpadeo o bloqueo del GE */
+    const GuTexture *visible_icons[4] = { NULL, NULL, NULL, NULL };
+    if (count > 0 && is_media_cat && !nav->quick_menu_open) {
+        int loaded_one = 0;
+        for (int slot_i = 0; slot_i < 4; slot_i++) {
+            int delta = slot_i - 1; /* -1, 0, +1, +2 */
+            int idx = sel + delta;
+            if (idx < 0 || idx >= count) continue;
+            int allow_load = (!loaded_one && ((delta == 0 && g_sel_stable_frames >= 2) || g_sel_stable_frames >= 10));
+            visible_icons[slot_i] = get_cached_icon(lib->items[cat][idx].path, frame_tick, allow_load);
+            if (allow_load && visible_icons[slot_i]) loaded_one = 1;
+        }
+        update_pic1_for_path(active_entry ? active_entry->path : NULL);
     } else {
         update_pic1_for_path(NULL);
     }
@@ -354,15 +371,22 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
         : COL_ELECTRIC;
 
     sceGuStart(GU_DIRECT, g_gu_list);
+    /* Restaurar estado limpio del GU en cada frame (intraFont activa GU_TEXTURE_2D al final del frame previo) */
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuClearColor(COL_BG_TOP);
+    sceGuClear(GU_COLOR_BUFFER_BIT);
 
     /* 1. Fondo XMB negro-azul + PIC1.PNG del juego seleccionado atenuado suavemente */
     draw_rect_grad(0, 0, SCR_WIDTH, 140, COL_BG_TOP, COL_BG_MID);
     draw_rect_grad(0, 140, SCR_WIDTH, 132, COL_BG_MID, COL_BG_BOT);
 
     if (g_pic1_tex.pixels && g_pic1_alpha > 0.02f) {
-        uint8_t a = (uint8_t)(g_pic1_alpha * 135.0f);
+        uint8_t a = (uint8_t)(g_pic1_alpha * 145.0f);
         draw_texture_rect(&g_pic1_tex, 0, 0, SCR_WIDTH, SCR_HEIGHT, ABGR(a, 255, 255, 255));
-        draw_rect_grad(0, 0, SCR_WIDTH, SCR_HEIGHT, ABGR(165, 3, 8, 20), ABGR(215, 2, 6, 16));
+        draw_rect_grad(0, 0, SCR_WIDTH, SCR_HEIGHT, ABGR(155, 3, 8, 20), ABGR(205, 2, 6, 16));
     }
 
     /* 2. Ondas luminosas estilo PSP XMB */
@@ -378,22 +402,17 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
     }
 
     /* Linea divisoria sutil bajo la barra XMB */
-    draw_rect(24, 72, SCR_WIDTH - 48, 1, ABGR(95, 0, 170, 255));
+    draw_rect(24, 72, SCR_WIDTH - 48, 1, ABGR(115, 0, 175, 255));
 
     /* 4. Columna vertical XMB con portadas reales ICON0.PNG (144x80) */
-    int loaded_this_frame = 0;
     if (count > 0 && !nav->quick_menu_open) {
-        for (int delta = -1; delta <= 2; delta++) {
+        for (int slot_i = 0; slot_i < 4; slot_i++) {
+            int delta = slot_i - 1;
             int idx = sel + delta;
             if (idx < 0 || idx >= count) continue;
 
-            const LibraryEntry *it = &lib->items[cat][idx];
             int is_sel = (delta == 0);
-            int is_media_cat = (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS);
-
-            int allow_load = (is_media_cat && !loaded_this_frame && (is_sel || g_sel_stable_frames >= 6));
-            const GuTexture *icon = is_media_cat ? get_cached_icon(it->path, frame_tick, allow_load) : NULL;
-            if (allow_load && icon) loaded_this_frame = 1;
+            const GuTexture *icon = visible_icons[slot_i];
 
             if (is_sel) {
                 /* Tarjeta principal con portada nativa 144x80 + marco luminoso azul electrico */
@@ -406,16 +425,16 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
                     draw_rect_grad(cx, cy, cw, ch, ABGR(230, 14, 38, 78), ABGR(230, 6, 16, 36));
                 }
                 /* Panel translucido para metadatos a la derecha de la portada */
-                draw_rect_grad(192, 108, 268, 72, ABGR(145, 8, 24, 54), ABGR(95, 4, 12, 28));
+                draw_rect_grad(192, 108, 268, 72, ABGR(160, 8, 24, 54), ABGR(105, 4, 12, 28));
                 draw_rect(192, 108, 3, 72, accent);
             } else {
                 /* Entradas vecinas en cascada XMB */
                 int ny = (delta == -1) ? 76 : (delta == 1 ? 194 : 226);
                 int nw = 54, nh = 28;
                 int nx = 80;
-                draw_rect(nx, ny, nw, nh, ABGR(140, 12, 24, 46));
+                draw_rect(nx, ny, nw, nh, ABGR(145, 12, 24, 46));
                 if (icon) {
-                    draw_texture_rect(icon, nx, ny, nw, nh, ABGR(185, 220, 230, 245));
+                    draw_texture_rect(icon, nx, ny, nw, nh, ABGR(200, 225, 235, 250));
                 }
             }
         }
