@@ -5,8 +5,9 @@ echo "[PSP Go Toolkit] Instalacion oficial de PSPDEV en Ubuntu (WSL2)"
 
 sudo apt-get update
 sudo apt-get install -y \
-  build-essential cmake pkgconf libreadline8 libusb-0.1-4 \
-  libgpgme11 libarchive-tools fakeroot wget git
+  build-essential cmake pkgconf libusb-0.1-4 \
+  libarchive-tools fakeroot wget git
+sudo apt-get install -y libreadline8t64 || sudo apt-get install -y libreadline8 || true
 
 PSPDEV_DIR="$HOME/pspdev"
 ARCHIVE_URL="https://github.com/pspdev/pspdev/releases/latest/download/pspdev-ubuntu-latest-x86_64.tar.gz"

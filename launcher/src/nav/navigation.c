@@ -126,7 +126,7 @@ NavAction nav_poll_and_update(NavState *nav, LauncherConfig *cfg, const GameLibr
                          "[AVISO] %s no es imagen PSP valida (%s)", item->title, item->tag);
             } else {
                 snprintf(nav->status_line, sizeof(nav->status_line),
-                         "Seleccionado [%s]: %s (%u MB)", item->tag, item->title, item->size_mb);
+                         "Seleccionado [%s]: %s (%lu MB)", item->tag, item->title, (unsigned long)item->size_mb);
             }
             return NAV_ACTION_REDRAW;
         }

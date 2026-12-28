@@ -40,11 +40,11 @@ if ($wslInstalled -and $wslDistros.Count -gt 0) {
         $distroArgs += @("-d", $WslDistro)
     }
     try {
-        $pspdevOut = (& wsl.exe @distroArgs -- bash -lc 'command -v psp-config >/dev/null 2>&1 && psp-config --pspdev-path' 2>&1 | Out-String).Trim()
+        $pspdevOut = (& wsl.exe @distroArgs -- sh -c 'test -x $HOME/pspdev/bin/psp-config && $HOME/pspdev/bin/psp-config --pspdev-path' 2>&1 | Out-String).Trim()
         if ($LASTEXITCODE -eq 0 -and $pspdevOut) {
             $pspdevPath = $pspdevOut
         }
-        $gccOut = (& wsl.exe @distroArgs -- bash -lc 'command -v psp-gcc >/dev/null 2>&1 && psp-gcc --version | head -n 1' 2>&1 | Out-String).Trim()
+        $gccOut = (& wsl.exe @distroArgs -- sh -c 'test -x $HOME/pspdev/bin/psp-gcc && $HOME/pspdev/bin/psp-gcc --version | head -n 1' 2>&1 | Out-String).Trim()
         if ($LASTEXITCODE -eq 0 -and $gccOut) {
             $pspGccVersion = $gccOut
         }

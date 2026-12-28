@@ -206,7 +206,7 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
             if (it->size_mb > 0) {
                 pspDebugScreenSetXY(56, text_row);
                 pspDebugScreenSetTextColor(ABGR(255, 140, 165, 200));
-                pspDebugScreenPrintf("%4u MB", it->size_mb);
+                pspDebugScreenPrintf("%4lu MB", (unsigned long)it->size_mb);
             }
         }
     }
