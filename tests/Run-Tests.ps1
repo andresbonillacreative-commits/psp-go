@@ -34,10 +34,12 @@ function Invoke-TestCase {
 }
 
 function New-SyntheticIso {
-    param([string]$Path, [string]$VolumeLabel = "PSP_GAME_TEST")
+    param([string]$Path, [string]$VolumeLabel = "PSP_GAME_TEST", [string]$SystemId = "PSP GAME")
     $bytes = New-Object byte[] 36864
     $magic = [System.Text.Encoding]::ASCII.GetBytes("CD001")
     [Array]::Copy($magic, 0, $bytes, 32769, $magic.Length)
+    $sysBytes = [System.Text.Encoding]::ASCII.GetBytes($SystemId.PadRight(32).Substring(0, 32))
+    [Array]::Copy($sysBytes, 0, $bytes, 32776, 32)
     $labelBytes = [System.Text.Encoding]::ASCII.GetBytes($VolumeLabel.PadRight(32).Substring(0, 32))
     [Array]::Copy($labelBytes, 0, $bytes, 32808, 32)
     [System.IO.File]::WriteAllBytes($Path, $bytes)
@@ -102,13 +104,19 @@ try {
         Assert-Equal $rCso.Issues.Count 0 "CSO issues"
     }
 
-    Invoke-TestCase "Test-PspGameImageHeader detecta ISO corrupta y doble extension" {
+    Invoke-TestCase "Test-PspGameImageHeader detecta ISO corrupta, WIN32 no-PSP y doble extension" {
         $badPath = Join-Path $tempRoot "corrupt.iso.iso"
         [System.IO.File]::WriteAllBytes($badPath, (New-Object byte[] 40000))
         $rBad = Test-PspGameImageHeader -FilePath $badPath
         Assert-True (-not $rBad.HeaderValid) "corrupt ISO invalid"
         Assert-True (($rBad.Issues -join " ") -match "CD001") "missing CD001"
         Assert-True (($rBad.Issues -join " ") -match "Doble extension") "double extension"
+
+        $winPath = Join-Path $tempRoot "pc_installer.iso"
+        New-SyntheticIso -Path $winPath -VolumeLabel "MY HERO" -SystemId "WIN32"
+        $rWin = Test-PspGameImageHeader -FilePath $winPath
+        Assert-True (-not $rWin.HeaderValid) "WIN32 ISO invalid for PSP"
+        Assert-True (($rWin.Issues -join " ") -match "WIN32") "detects WIN32 SystemId"
     }
 
     Invoke-TestCase "01-detect-psp.ps1 genera JSON y log en modo solo lectura" {

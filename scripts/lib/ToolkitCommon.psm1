@@ -285,8 +285,21 @@ function Test-PspGameImageHeader {
                         $magic = [System.Text.Encoding]::ASCII.GetString($pvd, 1, 5)
                         if ($magic -eq "CD001") {
                             $formatDetected = "ISO9660"
-                            $headerValid = $true
+                            $sysId = ([System.Text.Encoding]::ASCII.GetString($pvd, 8, 32)).Trim()
                             $volumeLabel = ([System.Text.Encoding]::ASCII.GetString($pvd, 40, 32)).Trim()
+                            $volSpace = [System.BitConverter]::ToUInt32($pvd, 80)
+                            $expectedBytes = [int64]$volSpace * 2048
+
+                            if ($sysId -and $sysId -ne "PSP GAME") {
+                                $issues += "Imagen ISO9660 no es de PSP (SystemId='$sysId', esperado 'PSP GAME'; puede bloquear el listado del XMB)"
+                                $headerValid = $false
+                            } else {
+                                $headerValid = $true
+                            }
+                            if ($expectedBytes -gt 0 -and $size -lt $expectedBytes) {
+                                $missing = $expectedBytes - $size
+                                $issues += "ISO truncada: faltan $missing bytes respecto a la cabecera ISO9660"
+                            }
                         } else {
                             $issues += "No tiene firma ISO9660 (CD001) en el sector 16; posible imagen corrupta, comprimida o formato no soportado"
                         }
