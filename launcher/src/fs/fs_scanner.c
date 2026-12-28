@@ -216,27 +216,77 @@ int fs_scan_all_categories(const char *storage_root, GameLibrary *lib) {
     scan_psp_game_dir(storage_root, lib);
     scan_media_dir(storage_root, "MUSIC", CAT_MUSIC, "MP3", lib);
     scan_media_dir(storage_root, "VIDEO", CAT_VIDEO, "MP4", lib);
-
-    /* Entradas estaticas de Internet y Configuracion */
-    LibraryEntry net_item;
-    memset(&net_item, 0, sizeof(net_item));
-    strncpy(net_item.title, "Estado de red local (solo lectura)", sizeof(net_item.title) - 1);
-    strncpy(net_item.tag, "NET", sizeof(net_item.tag) - 1);
-    net_item.valid = 1;
-    library_add_entry(lib, CAT_INTERNET, &net_item);
-
-    const char *settings_labels[3] = {
-        "Perfil CPU (ECO / EQUILIBRADO / BOOST)",
-        "Efecto luminoso azul electrico",
-        "Reescanear biblioteca (ef0:/ISO y PSP/GAME)"
-    };
-    for (int i = 0; i < 3; i++) {
-        LibraryEntry s;
-        memset(&s, 0, sizeof(s));
-        strncpy(s.title, settings_labels[i], sizeof(s.title) - 1);
-        strncpy(s.tag, "CFG", sizeof(s.tag) - 1);
-        s.valid = 1;
-        library_add_entry(lib, CAT_SETTINGS, &s);
-    }
     return 0;
+}
+
+void fs_refresh_dynamic_menus(const LauncherConfig *cfg, const NetStatus *net, GameLibrary *lib) {
+    if (!cfg || !net || !lib) return;
+
+    lib->counts[CAT_INTERNET] = 0;
+    lib->counts[CAT_SETTINGS] = 0;
+
+    LibraryEntry e;
+
+    /* --- INTERNET (4 opciones reales) --- */
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Estado Wi-Fi: %s",
+             net->connected ? net->ip_addr : (net->wlan_switch_on ? "WLAN ENCENDIDO" : "WLAN APAGADO"));
+    snprintf(e.tag, sizeof(e.tag), "NET");
+    e.valid = 1;
+    library_add_entry(lib, CAT_INTERNET, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Direccion MAC: %s", net->mac_addr);
+    snprintf(e.tag, sizeof(e.tag), "MAC");
+    e.valid = 1;
+    library_add_entry(lib, CAT_INTERNET, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Conectar a Wi-Fi guardado (Perfil 1)");
+    snprintf(e.tag, sizeof(e.tag), "CON");
+    e.valid = 1;
+    library_add_entry(lib, CAT_INTERNET, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Desconectar Wi-Fi (ahorro de bateria)");
+    snprintf(e.tag, sizeof(e.tag), "OFF");
+    e.valid = 1;
+    library_add_entry(lib, CAT_INTERNET, &e);
+
+    /* --- CONFIGURACION (6 opciones reales con estado en vivo) --- */
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Perfil CPU: %s", config_cpu_profile_label(cfg->cpu_profile));
+    snprintf(e.tag, sizeof(e.tag), "CPU");
+    e.valid = 1;
+    library_add_entry(lib, CAT_SETTINGS, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Ondas XMB y brillo: %s", cfg->glow_enabled ? "ACTIVADO" : "APAGADO");
+    snprintf(e.tag, sizeof(e.tag), "GFX");
+    e.valid = 1;
+    library_add_entry(lib, CAT_SETTINGS, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Mostrar extensiones: %s", cfg->show_extensions ? "SI" : "NO");
+    snprintf(e.tag, sizeof(e.tag), "EXT");
+    e.valid = 1;
+    library_add_entry(lib, CAT_SETTINGS, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Reescanear biblioteca (%s)", cfg->storage_root);
+    snprintf(e.tag, sizeof(e.tag), "SCN");
+    e.valid = 1;
+    library_add_entry(lib, CAT_SETTINGS, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Diagnostico sistema (RAM, bateria, temp.)");
+    snprintf(e.tag, sizeof(e.tag), "SYS");
+    e.valid = 1;
+    library_add_entry(lib, CAT_SETTINGS, &e);
+
+    memset(&e, 0, sizeof(e));
+    snprintf(e.title, sizeof(e.title), "Restaurar ajustes por defecto");
+    snprintf(e.tag, sizeof(e.tag), "RST");
+    e.valid = 1;
+    library_add_entry(lib, CAT_SETTINGS, &e);
 }

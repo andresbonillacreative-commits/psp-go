@@ -514,7 +514,9 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
 
                     intraFontSetStyle(g_font, 0.52f, ABGR(255, 130, 235, 190), COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
                     if (cat == CAT_SETTINGS) {
-                        intraFontPrint(g_font, 204.0f, 172.0f, "[X] Aplicar ajuste");
+                        intraFontPrint(g_font, 204.0f, 172.0f, "[X] Cambiar / Ejecutar");
+                    } else if (cat == CAT_INTERNET) {
+                        intraFontPrint(g_font, 204.0f, 172.0f, "[X] Ejecutar accion de red");
                     } else if (cat == CAT_PSP_GAMES || cat == CAT_PS1 || cat == CAT_EMULATORS || cat == CAT_APPS) {
                         intraFontPrint(g_font, 204.0f, 172.0f, it->valid ? "[X] Iniciar ahora" : "[!] Imagen no valida");
                     }
@@ -524,6 +526,12 @@ void ui_render_frame(const NavState *nav, const LauncherConfig *cfg,
                     intraFontPrintf(g_font, 144.0f, ty, "%.38s", it->title);
                 }
             }
+        }
+
+        /* Mensaje de estado en vivo sobre la leyenda inferior */
+        if (nav->status_line[0] != '\0') {
+            intraFontSetStyle(g_font, 0.48f, COL_GLOW_BRIGHT, COL_SHADOW, 0.0f, INTRAFONT_ALIGN_LEFT);
+            intraFontPrintf(g_font, 16.0f, 250.0f, "%.72s", nav->status_line);
         }
 
         /* Leyenda inferior limpia y discreta */

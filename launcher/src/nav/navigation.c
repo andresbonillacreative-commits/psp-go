@@ -102,22 +102,41 @@ NavAction nav_poll_and_update(NavState *nav, LauncherConfig *cfg, const GameLibr
 
     if (count > 0 && (pressed & PSP_CTRL_CROSS)) {
         int sel = nav->selected_item[cat];
+        if (cat == CAT_INTERNET) {
+            if (sel == 0 || sel == 1) {
+                return NAV_ACTION_NET_REFRESH;
+            } else if (sel == 2) {
+                return NAV_ACTION_NET_CONNECT;
+            } else if (sel == 3) {
+                return NAV_ACTION_NET_DISCONNECT;
+            }
+            return NAV_ACTION_REDRAW;
+        }
         if (cat == CAT_SETTINGS) {
             if (sel == 0) {
                 cfg->cpu_profile = (cfg->cpu_profile + 1) % 3;
                 config_apply_cpu_profile(cfg->cpu_profile);
                 snprintf(nav->status_line, sizeof(nav->status_line),
-                         "Perfil CPU: %s", config_cpu_profile_label(cfg->cpu_profile));
+                         "Perfil CPU aplicado: %s", config_cpu_profile_label(cfg->cpu_profile));
                 return NAV_ACTION_SAVE_CONFIG;
             } else if (sel == 1) {
                 cfg->glow_enabled = !cfg->glow_enabled;
                 snprintf(nav->status_line, sizeof(nav->status_line),
-                         "Efecto luminoso: %s", cfg->glow_enabled ? "ACTIVADO" : "DESACTIVADO");
+                         "Ondas y brillo: %s", cfg->glow_enabled ? "ACTIVADO" : "APAGADO");
                 return NAV_ACTION_SAVE_CONFIG;
             } else if (sel == 2) {
+                cfg->show_extensions = !cfg->show_extensions;
+                snprintf(nav->status_line, sizeof(nav->status_line),
+                         "Mostrar extensiones: %s", cfg->show_extensions ? "SI" : "NO");
+                return NAV_ACTION_SAVE_CONFIG;
+            } else if (sel == 3) {
                 snprintf(nav->status_line, sizeof(nav->status_line),
                          "Reescaneando biblioteca en %s...", cfg->storage_root);
                 return NAV_ACTION_RESCAN;
+            } else if (sel == 4) {
+                return NAV_ACTION_SHOW_SYSINFO;
+            } else if (sel == 5) {
+                return NAV_ACTION_RESET_CONFIG;
             }
         } else {
             const LibraryEntry *item = &lib->items[cat][sel];
